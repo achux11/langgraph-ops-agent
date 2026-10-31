@@ -9,7 +9,7 @@ REQUESTS = [("Did we pay any vendor twice this quarter?", True),
             ("What is the rule for expenses above 5000?", True),
             ("Who logged into the ERP at 3am?", False)]
 
-graph = build_graph(get_llm())
+graph = build_graph(get_llm(), db_path=":memory:")
 for i, (req, approve) in enumerate(REQUESTS):
     state, paused = run(graph, req, thread_id=f"demo{i}", approve=approve)
     print(f"\nRequest : {req}")

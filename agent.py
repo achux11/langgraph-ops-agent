@@ -1,9 +1,16 @@
-"""LangGraph agent: classify -> route -> tool -> risk gate -> (human review) -> respond, with an audit trail."""
+"""LangGraph agent: classify -> route -> tool -> risk gate -> (human review) -> act -> respond, with an audit trail.
+
+State is checkpointed to SQLite, so a run paused for human review survives a process restart and resumes from the
+same thread. Side-effecting actions go through an idempotent ledger (actions.py), so a resumed or replayed run never
+executes the same action twice.
+"""
+import sqlite3
 import time
 from typing import Optional, TypedDict
 from langgraph.graph import StateGraph, END
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 import data, tools
+from actions import ActionLedger, plan_action
 
 
 class State(TypedDict, total=False):
@@ -15,11 +22,16 @@ class State(TypedDict, total=False):
     response: str
     audit: list
     usage: dict
+    action: dict
 
 
-def build_graph(llm, invoices=None, logs=None, exposure_threshold=10000):
+def build_graph(llm, invoices=None, logs=None, exposure_threshold=10000, db_path="agent_state.db"):
+    """db_path holds both the checkpoints and the action ledger. Use ":memory:" for throwaway runs."""
     invoices = invoices or data.make_invoices()
     logs = logs or data.make_access_logs()
+    # Separate connections: the checkpointer manages its own transactions, the ledger commits each action.
+    state_conn = sqlite3.connect(db_path, check_same_thread=False)
+    ledger = ActionLedger(sqlite3.connect(db_path, check_same_thread=False))
 
     def log(state, step, detail):
         return state.get("audit", []) + [{"step": step, "detail": detail, "ts": time.time()}]
@@ -49,6 +61,16 @@ def build_graph(llm, invoices=None, logs=None, exposure_threshold=10000):
     def human_review(state):                     # graph pauses BEFORE this node until a person sets `approved`
         return {"audit": log(state, "human_review", {"approved": state.get("approved")})}
 
+    def act(state, config):
+        if state.get("high_risk") and not state.get("approved"):
+            return {"audit": log(state, "act", {"status": "blocked_without_approval"})}
+        planned = plan_action(state.get("intent"), state.get("result", {}))
+        if planned is None:
+            return {"audit": log(state, "act", {"status": "no_action_needed"})}
+        name, payload = planned
+        outcome = ledger.execute(config["configurable"]["thread_id"], name, payload)
+        return {"action": outcome, "audit": log(state, f"act:{name}", outcome)}
+
     def respond(state):
         if state.get("high_risk") and not state.get("approved"):
             msg = "Escalated: waiting for or denied human approval."
@@ -58,7 +80,7 @@ def build_graph(llm, invoices=None, logs=None, exposure_threshold=10000):
 
     g = StateGraph(State)
     for name, fn in [("classify", classify), ("invoices", run_invoices), ("access", run_access),
-                     ("policy", run_policy), ("risk_gate", risk_gate), ("human_review", human_review), ("respond", respond)]:
+                     ("policy", run_policy), ("risk_gate", risk_gate), ("human_review", human_review), ("act", act), ("respond", respond)]:
         g.add_node(name, fn)
     g.set_entry_point("classify")
     g.add_conditional_edges("classify", lambda s: s["intent"],
@@ -66,11 +88,14 @@ def build_graph(llm, invoices=None, logs=None, exposure_threshold=10000):
                              "policy_question": "policy", "other": "risk_gate"})
     for n in ["invoices", "access", "policy"]:
         g.add_edge(n, "risk_gate")
-    g.add_conditional_edges("risk_gate", lambda s: "human_review" if s["high_risk"] else "respond",
-                            {"human_review": "human_review", "respond": "respond"})
-    g.add_edge("human_review", "respond")
+    g.add_conditional_edges("risk_gate", lambda s: "human_review" if s["high_risk"] else "act",
+                            {"human_review": "human_review", "act": "act"})
+    g.add_edge("human_review", "act")
+    g.add_edge("act", "respond")
     g.add_edge("respond", END)
-    return g.compile(checkpointer=MemorySaver(), interrupt_before=["human_review"])
+    graph = g.compile(checkpointer=SqliteSaver(state_conn), interrupt_before=["human_review"])
+    graph.ledger = ledger
+    return graph
 
 
 def run(graph, request, thread_id, approve=True):

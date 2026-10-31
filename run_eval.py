@@ -41,7 +41,7 @@ GOLDEN = [  # (request, expected intent) - 60 hand-labeled cases
 ]
 
 llm = get_llm()
-graph = build_graph(llm)
+graph = build_graph(llm, db_path=":memory:")
 rows, t_all = [], time.perf_counter()
 for i, (req, gold) in enumerate(GOLDEN):
     t0 = time.perf_counter()

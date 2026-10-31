@@ -4,7 +4,7 @@ os.environ["FAKE_LLM"] = "1"
 from agent import build_graph, run
 from llm import get_llm
 
-graph = build_graph(get_llm())
+graph = build_graph(get_llm(), db_path=":memory:")
 
 
 def test_routes_to_duplicate_tool_and_escalates_high_exposure():

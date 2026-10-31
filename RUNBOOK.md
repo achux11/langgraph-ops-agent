@@ -48,7 +48,7 @@ graph.invoke(None, cfg)
 ```
 A denied or missing approval returns `"Escalated: waiting for or denied human approval."` and is logged in the audit trail.
 
-**Known limitation:** the checkpointer is `MemorySaver`, which lives in process memory. **If the process restarts, paused runs are lost** and must be resubmitted. Before real use, swap in a persistent checkpointer (for example SQLite or Postgres) so paused runs survive restarts.
+**Durability:** state is checkpointed to SQLite (`agent_state.db` by default, set with `build_graph(..., db_path=...)`). A paused run survives a process restart: rebuild the graph with the same `db_path` and resume with the same `thread_id`. Approved actions are recorded in the same database with an idempotency key, so resuming or replaying a run never repeats an action. For multi-user production, swap SQLite for Postgres.
 
 ## 4. Failures and what to do
 
@@ -75,6 +75,6 @@ The agent cannot return an invalid route: the model only scores the 4 allowed la
 ## 6. Checks to run after any change
 
 ```bash
-FAKE_LLM=1 pytest -v          # 9 tests: tools, routing, approve/deny, low-risk path, out-of-scope, audit trail
+FAKE_LLM=1 pytest -v          # 13 tests: tools, routing, approve/deny, low-risk path, out-of-scope, audit trail, restart/resume, idempotent actions
 FAKE_LLM=1 python demo.py     # 3 requests end to end; inspect the printed decision trail
 ```

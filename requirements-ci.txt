@@ -1,2 +1,3 @@
 langgraph>=0.2
 pytest
+langgraph-checkpoint-sqlite>=2.0
