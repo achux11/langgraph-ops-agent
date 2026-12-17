@@ -3,7 +3,9 @@
 [![CI](https://github.com/achux11/langgraph-ops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/achux11/langgraph-ops-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![LangGraph](https://img.shields.io/badge/LangGraph-agent-green)
-![Tests](https://img.shields.io/badge/tests-13%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-19%20passing-brightgreen)
+![Docker](https://img.shields.io/badge/Docker-ready-2496ED)
+![FastAPI](https://img.shields.io/badge/FastAPI-REST%20API-009688)
 
 **A LangGraph agent for back-office requests.** It sends each request to the right tool, **pauses for human approval** before acting on risky results, and logs every step so each decision can be traced. It's evaluated against a labeled golden set and tested in CI.
 
@@ -40,6 +42,28 @@ flowchart LR
 | **Tool calling** | Deterministic Python tools that never change the source data |
 | **Guardrails** | **Constrained label scoring**: the LLM rates only the 4 allowed labels, so it can never return an invalid route. Out-of-scope requests, unknown policies, high dollar exposure and any access anomaly all go to a human |
 | **Traceability** | Every node appends `{step, detail, timestamp}` to the state's audit trail |
+
+---
+
+## API, Docker and monitoring
+
+The agent runs as a **FastAPI service** so other systems (ticketing, ERP, chat) can call it.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /requests` | Submit a request. Runs until done, or pauses and returns `waiting_for_review` |
+| `POST /requests/{id}/review` | A reviewer approves or denies; the graph resumes from its checkpoint |
+| `GET /requests/{id}` | Status, response, action taken and the full audit trail |
+| `GET /metrics` | Monitoring: request volume, escalation rate, approvals/denials, LLM fallbacks, median and p95 latency |
+| `GET /health` | Liveness check for the container platform |
+
+```bash
+docker build -t ops-agent .
+docker run -p 8000:8000 -v agent_data:/data ops-agent     # docs at http://localhost:8000/docs
+```
+
+CI runs all **19 tests** (graph, tools, durability, API), then **builds the Docker image and smoke-tests the
+running container**. Deployment steps for Azure Container Apps are in [`DEPLOY.md`](DEPLOY.md).
 
 ---
 
@@ -98,7 +122,7 @@ git clone https://github.com/achux11/langgraph-ops-agent.git
 cd langgraph-ops-agent
 pip install -r requirements.txt
 
-FAKE_LLM=1 pytest -v        # 13 tests, no model download
+FAKE_LLM=1 pytest -v        # 19 tests, no model download
 FAKE_LLM=1 python demo.py   # instant demo
 python run_eval.py          # real LLM evaluation (GPU recommended, e.g. Google Colab T4)
 ```
